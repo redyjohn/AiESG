@@ -7,47 +7,71 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <header class="banner">
-    <div class="wrap">
-      <p class="eyebrow">離線小工具 · 填寫的內容只留在這台電腦的瀏覽器</p>
+  <button type="button" class="nav-toggle" id="navToggle" aria-controls="sidebar" aria-expanded="false">選單</button>
+  <div class="nav-backdrop" id="navBackdrop" hidden></div>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <p class="eyebrow">離線小工具</p>
       <h1>永續報告書撰寫</h1>
-      <p>第 1 章到第 7 章。欄位依手冊模板整理，章節代號、GRI、評鑑與佐證清單依對照表。不會預先帶入參考範例的公司或數字。</p>
-      <ol class="steps">
-        <li>填公司名稱和報告年度。</li>
-        <li>可選擇公司提供的 Word、Excel 或 PDF，在這台電腦掃描。對得上的空白欄會帶入，並標出處。</li>
-        <li>用上方導覽切換第 1 章到第 7 章。勾選這次要寫的重大主題，沒勾的會跳過，也不算缺漏。</li>
-        <li>依「政策與目標」「作法」「數據與成果」核對。空的數字會顯示「待補」。</li>
-        <li>匯出整份永續報告書草稿，以及缺漏清單。</li>
-      </ol>
+      <p class="sidebar-note">第 1 章到第 7 章。填寫內容只留在這台電腦。</p>
     </div>
-  </header>
-  <div class="toolbar">
-    <div class="wrap toolbar-inner">
-      <button type="button" id="exportDraftHtml">匯出草稿（網頁，可列印）</button>
-      <button type="button" id="exportDraftTxt" class="secondary">匯出草稿（純文字）</button>
-      <button type="button" id="exportMissing">匯出缺漏清單</button>
-      <button type="button" id="exportBackup" class="secondary">匯出備份</button>
-      <label class="file-btn">匯入備份
-        <input type="file" id="importFile" accept=".json,application/json">
-      </label>
-      <button type="button" id="clearData" class="danger">清除本機資料</button>
-      <a href="#preview">看預覽</a>
+    <label class="search-box">搜尋欄位
+      <input type="search" id="fieldSearch" placeholder="例如 基準年 或 6.02" autocomplete="off">
+    </label>
+    <div class="search-results" id="searchResults" hidden></div>
+    <button type="button" id="jumpNextBlank">跳到下一個空白必填欄</button>
+    <nav class="chapter-nav" id="chapterNav" aria-label="章節切換"></nav>
+    <div class="section-nav" id="sectionNav" aria-label="本章小節"></div>
+  </aside>
+  <div class="workspace">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <p class="breadcrumb" id="breadcrumb">第 1 章</p>
+        <p class="save-status" id="saveStatus">尚未寫入本機</p>
+      </div>
+      <div class="mode-switch" role="tablist" aria-label="畫面模式">
+        <button type="button" id="modeFill" class="mode-btn active" data-mode="fill" aria-pressed="true">填寫模式</button>
+        <button type="button" id="modePreview" class="mode-btn" data-mode="preview" aria-pressed="false">報告書預覽</button>
+      </div>
+      <div class="toolbar-right">
+        <button type="button" id="scanJumpBtn" class="secondary">掃描檔案</button>
+        <details class="toolbar-more" id="moreMenu">
+          <summary aria-label="更多">⋯</summary>
+          <div class="toolbar-more-body">
+            <button type="button" id="exportDraftTxt" class="secondary">匯出草稿（純文字）</button>
+            <button type="button" id="exportMissing">匯出缺漏清單</button>
+            <button type="button" id="exportBackup" class="secondary">匯出備份</button>
+            <label class="file-btn">匯入備份
+              <input type="file" id="importFile" accept=".json,application/json">
+            </label>
+            <button type="button" id="clearData" class="danger">清除本機資料</button>
+          </div>
+        </details>
+        <button type="button" id="exportDraftHtml">匯出草稿</button>
+      </div>
     </div>
+    <main id="app" class="paper-stage"></main>
+    <div class="paper-stage preview-stage" id="preview" hidden>
+      <p class="count">目前缺漏 <strong id="missingCount">0</strong> 項（只算有勾選的主題）</p>
+      <p class="reminder">匯出的缺漏清單會包含這句提醒：年報附表的氣候相關資訊，數字要和永續報告書一致。</p>
+      <p id="status" class="status" role="status"></p>
+      <h2>草稿預覽</h2>
+      <p class="hint">下面會跟著填寫更新。要給別人看或列印，請用上方的匯出。網頁檔可用瀏覽器開啟後列印，Word 也可以直接開啟。</p>
+      <div id="draftPreview" class="paper"></div>
+      <h2>缺漏預覽</h2>
+      <div id="missingPreview" class="missing"></div>
+    </div>
+    <footer class="foot">
+      <p>掃描和填寫都在這台瀏覽器完成，不會把檔案或欄位上傳。空白顯示為「待補」。工具不會估算、換算或加總，也不會把章節對照表或參考範例的數字帶入。清除瀏覽器資料會一併清掉這裡的內容，換電腦前請先按「匯出備份」。</p>
+    </footer>
   </div>
-  <main id="app" class="wrap"></main>
-  <div class="wrap" id="preview">
-    <p class="count">目前缺漏 <strong id="missingCount">0</strong> 項（只算有勾選的主題）</p>
-    <p class="reminder">匯出的缺漏清單會包含這句提醒：年報附表的氣候相關資訊，數字要和永續報告書一致。</p>
-    <p id="status" class="status" role="status"></p>
-    <h2>草稿預覽</h2>
-    <p class="hint">下面會跟著填寫更新。要給別人看或列印，請用上方的匯出。網頁檔可用瀏覽器開啟後列印，Word 也可以直接開啟。</p>
-    <div id="draftPreview" class="paper"></div>
-    <h2>缺漏預覽</h2>
-    <pre id="missingPreview" class="missing"></pre>
-  </div>
-  <footer class="wrap foot">
-    <p>掃描和填寫都在這台瀏覽器完成，不會把檔案或欄位上傳。空白顯示為「待補」。工具不會估算、換算或加總，也不會把章節對照表或參考範例的數字帶入。清除瀏覽器資料會一併清掉這裡的內容，換電腦前請先按「匯出備份」。</p>
-  </footer>
+  <aside class="drawer-right" id="exampleDrawer" hidden aria-hidden="true">
+    <div class="drawer-right-head">
+      <h2>查看範例</h2>
+      <button type="button" class="secondary" disabled>關閉</button>
+    </div>
+    <p class="hint">這個右側抽屜先預留樣式，目前不會開啟，也不會帶入任何範例內容。</p>
+  </aside>
   <noscript>
     <p>請用可以執行 JavaScript 的瀏覽器開啟這個檔案（建議 Microsoft Edge 或 Chrome）。不需要網路。</p>
   </noscript>

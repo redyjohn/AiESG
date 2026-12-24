@@ -97,6 +97,8 @@
                     yearOffsets: field.yearOffsets || null,
                     columns: field.columns || null,
                     context: TABLE_CONTEXT[field.id] || [],
+                    chapter: chapter.number,
+                    section: section.id,
                     keys: [row.label].concat(EXTRA_ROW_KEYS[field.id + "/" + row.id] || [])
                   };
                   rowSlots.push(slot);
@@ -111,6 +113,8 @@
                 label: field.label,
                 unit: field.unit || "",
                 options: field.options || null,
+                chapter: chapter.number,
+                section: section.id,
                 keys: [field.label].concat(EXTRA_VALUE_KEYS[field.id] || [])
               };
               valueSlots.push(slot);
@@ -304,6 +308,43 @@
     return "c:" + slot.table + ":" + slot.row + ":" + colId;
   }
 
+  function columnDisplay(slot, colId, reportYear) {
+    if (!colId) return "";
+    if (slot.yearOffsets && root.ESGReport) {
+      var offset = Number(String(colId).replace(/^y/, ""));
+      if (!isNaN(offset)) return root.ESGReport.yearHeading(reportYear, offset);
+    }
+    var columns = slot.columns || [];
+    var i;
+    for (i = 0; i < columns.length; i++) {
+      if (columns[i].id === colId) return columns[i].label || colId;
+    }
+    return colId;
+  }
+
+  function slotLabel(slot, colId, reportYear) {
+    var label = slot.label || slot.id;
+    var column = columnDisplay(slot, colId, reportYear);
+    if (column) label += "／" + column;
+    return label;
+  }
+
+  function slotJump(slot, colId) {
+    if (slot.kind === "company") return { kind: "company" };
+    if (slot.kind === "year") return { kind: "year" };
+    if (slot.kind === "value") {
+      return { kind: "field", id: slot.id, chapter: slot.chapter || "", section: slot.section || "" };
+    }
+    return {
+      kind: "cell",
+      table: slot.table,
+      row: slot.row,
+      col: colId,
+      chapter: slot.chapter || "",
+      section: slot.section || ""
+    };
+  }
+
   function genericColumn(text) {
     var name = norm(text);
     return ["內容", "數值", "數據", "說明", "結果", "填寫", "值", "資料"].indexOf(name) !== -1;
@@ -411,8 +452,7 @@
         });
         var slot = group[0].slot;
         var colId = group[0].fact.colId || "";
-        var label = slot.label || slot.id;
-        if (colId) label += "／" + colId;
+        var label = slotLabel(slot, colId, state.reportYear);
         if (compares.length !== 1) {
           conflicts.push(label + "：找到不同內容，沒有帶入。" + group.map(function (item) {
             return item.fact.locator + " 為「" + (Array.isArray(item.value) ? item.value.join("、") : item.value) + "」";
@@ -433,7 +473,10 @@
           kind: fact.kind,
           locator: locators.join("；另見 ")
         });
-        filled.push(label + " ← " + locators[0]);
+        filled.push({
+          text: label + " ← " + locators[0],
+          jump: slotJump(slot, colId)
+        });
       });
     }
     var yearBag = {};

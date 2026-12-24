@@ -143,15 +143,24 @@ async function main() {
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
         check(document.documentElement.lang === "zh-Hant", "lang");
         check(document.body.innerText.indexOf("永續報告書撰寫") !== -1, "heading");
+        check(document.body.innerText.indexOf("ABC") === -1, "page shows ABC");
+        var chapter6 = document.querySelector('#chapterNav [data-chapter="6"]');
+        if (chapter6) chapter6.click();
+        await new Promise(function (resolve) { setTimeout(resolve, 50); });
+        var expand = document.querySelector('[data-expand-topics="1"]');
+        if (expand) expand.click();
+        document.querySelectorAll("details.outline").forEach(function (box) { box.open = true; });
+        await new Promise(function (resolve) { setTimeout(resolve, 50); });
         check(document.body.innerText.indexOf("政策與目標") !== -1, "policy group");
         check(document.body.innerText.indexOf("作法") !== -1, "practice group");
         check(document.body.innerText.indexOf("數據與成果") !== -1, "data group");
         check(document.body.innerText.indexOf("年報附表的氣候相關資訊，數字要和永續報告書一致。") !== -1, "on-screen reminder");
-        check(document.body.innerText.indexOf("ABC") === -1, "page shows ABC");
         check(document.body.innerText.indexOf("章節對照第 74 列") !== -1, "outline row 74");
         check(document.body.innerText.indexOf("GRI 揭露編號：102-1、102-2、102-3") !== -1, "6.01 gri");
         check(document.body.innerText.indexOf("7.02　附錄二、氣候相關資訊") !== -1, "7.02 cross ref");
 
+        var settings = document.getElementById("reportSettings");
+        if (settings) settings.open = true;
         setInput(document.getElementById("companyName"), "測試公司");
         setInput(document.getElementById("reportYear"), "2025");
         var off = document.getElementById("topic-s601");
@@ -176,6 +185,9 @@ async function main() {
         document.getElementById("topic-s602").dispatchEvent(new Event("change", { bubbles: true }));
         await new Promise(function (resolve) { setTimeout(resolve, 80); });
 
+        var previewMode = document.getElementById("modePreview");
+        if (previewMode) previewMode.click();
+        await new Promise(function (resolve) { setTimeout(resolve, 80); });
         var preview = document.getElementById("draftPreview");
         var text = preview.innerText;
         check(text.indexOf("測試公司") !== -1, "preview company");
@@ -201,18 +213,29 @@ async function main() {
         check(missingText.indexOf("總排放量") !== -1, "missing lists blank total");
         check(missingText.indexOf("範疇一（tCO2e）／2025年") === -1, "filled scope 1 not missing");
 
+        var fillMode = document.getElementById("modeFill");
+        if (fillMode) fillMode.click();
+        await new Promise(function (resolve) { setTimeout(resolve, 50); });
         var ods = document.getElementById("f-c602_ods");
         ods.value = "有排放";
         ods.dispatchEvent(new Event("change", { bubbles: true }));
         await new Promise(function (resolve) { setTimeout(resolve, 50); });
         var detail = document.querySelector('[data-visible-field="c602_ods"]');
         check(detail && !detail.hidden, "ods detail shown");
+        if (previewMode) previewMode.click();
+        await new Promise(function (resolve) { setTimeout(resolve, 50); });
         check(document.getElementById("draftPreview").innerText.indexOf("並無排放臭氧層破壞物質") === -1, "does not claim no ods");
+        if (fillMode) fillMode.click();
+        await new Promise(function (resolve) { setTimeout(resolve, 50); });
         ods.value = "無排放";
         ods.dispatchEvent(new Event("change", { bubbles: true }));
         await new Promise(function (resolve) { setTimeout(resolve, 50); });
         check(detail.hidden, "ods detail hidden");
+        if (previewMode) previewMode.click();
+        await new Promise(function (resolve) { setTimeout(resolve, 50); });
         check(document.getElementById("draftPreview").innerText.indexOf("並無排放臭氧層破壞物質") !== -1, "no-ods sentence");
+        if (fillMode) fillMode.click();
+        await new Promise(function (resolve) { setTimeout(resolve, 50); });
 
         document.querySelector('button[data-add-extra="t603_use"]').click();
         await new Promise(function (resolve) { setTimeout(resolve, 50); });
@@ -290,6 +313,10 @@ async function main() {
     var after = await cdp.eval("(" + function () {
       var problems = [];
       function check(cond, message) { if (!cond) problems.push(message); }
+      var chapter6 = document.querySelector('#chapterNav [data-chapter="6"]');
+      if (chapter6) chapter6.click();
+      var expand = document.querySelector('[data-expand-topics="1"]');
+      if (expand) expand.click();
       var company = document.getElementById("companyName");
       var year = document.getElementById("reportYear");
       var scope = document.querySelector('input[data-cell-table="t602_ghg"][data-cell-row="scope1"][data-cell-col="y0"]');
@@ -298,6 +325,8 @@ async function main() {
       check(document.getElementById("topic-s601").checked === false, "reload topic off");
       check(document.getElementById("sec-s601").hidden, "reload section hidden");
       check(scope && scope.value === "2", "reload scope " + (scope && scope.value));
+      var previewBtn = document.getElementById("modePreview");
+      if (previewBtn) previewBtn.click();
       check(document.getElementById("draftPreview").innerText.indexOf("待補") !== -1, "reload preview gap");
       return problems;
     } + ")()");
@@ -328,6 +357,12 @@ async function main() {
     var scanCheck = await cdp.eval("(" + function () {
       var problems = [];
       function check(cond, message) { if (!cond) problems.push(message); }
+      var fillBtn = document.getElementById("modeFill");
+      if (fillBtn) fillBtn.click();
+      var chapter6 = document.querySelector('#chapterNav [data-chapter="6"]');
+      if (chapter6) chapter6.click();
+      var expand = document.querySelector('[data-expand-topics="1"]');
+      if (expand) expand.click();
       var scope = document.querySelector('input[data-cell-table="t602_ghg"][data-cell-row="scope1"][data-cell-col="y0"]');
       var total = document.querySelector('input[data-cell-table="t602_ghg"][data-cell-row="total"][data-cell-col="y0"]');
       var note = scope && scope.parentElement ? scope.parentElement.innerText : "";
@@ -337,6 +372,8 @@ async function main() {
       check(document.getElementById("companyName").value === "青田實業股份有限公司", "scanned company");
       check(document.getElementById("f-c602a_baseYear").value === "2019", "scanned base year");
       check(document.getElementById("f-c603a_owner").value === "工安室", "scanned owner");
+      var previewBtn = document.getElementById("modePreview");
+      if (previewBtn) previewBtn.click();
       check(document.getElementById("draftPreview").innerText.indexOf("儲存格 B2") !== -1, "preview cites cell");
       check(document.getElementById("draftPreview").innerText.indexOf("975") === -1, "preview does not add 321 and 654");
       var missing = document.getElementById("missingPreview").innerText;

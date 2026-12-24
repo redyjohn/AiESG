@@ -7,6 +7,18 @@
   var state = loadState();
   var previewQueued = false;
   var activeChapter = "1";
+  var openTopics = {};
+  var lastScanNames = [];
+  var nextBlankIndex = 0;
+  var pendingJump = null;
+  var viewMode = "fill";
+  var settingsOpen = basicsNeedOpen(state);
+  var activeSection = "";
+
+  function basicsNeedOpen(current) {
+    if (!current) return true;
+    return ESGReport.isBlank(current.companyName) || ESGReport.isBlank(current.reportYear);
+  }
 
   function loadState() {
     try {
@@ -21,14 +33,21 @@
   function save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      setSaveStatus("已自動儲存於本機");
       setStatus("已自動存在這台瀏覽器（不會上傳）。");
     } catch (error) {
+      setSaveStatus("無法寫入本機");
       setStatus("無法存在瀏覽器，請改按「匯出備份」。");
     }
   }
 
   function setStatus(text) {
     var el = document.getElementById("status");
+    if (el) el.textContent = text;
+  }
+
+  function setSaveStatus(text) {
+    var el = document.getElementById("saveStatus");
     if (el) el.textContent = text;
   }
 
@@ -106,15 +125,182 @@
     });
   }
 
+  function progressLabel(count) {
+    var filled = count && count.filled ? count.filled : 0;
+    var total = count && count.total ? count.total : 0;
+    return filled + "/" + total;
+  }
+
+  function refreshProgress() {
+    if (!window.ESGReport || !ESGReport.buildProgress) return;
+    var progress = ESGReport.buildProgress(ESG_CHAPTERS, state);
+    document.querySelectorAll("#chapterNav [data-chapter]").forEach(function (button) {
+      var chapter = null;
+      ESG_CHAPTERS.forEach(function (item) {
+        if (item.number === button.dataset.chapter) chapter = item;
+      });
+      if (!chapter) return;
+      var count = button.querySelector(".ch-progress");
+      if (count) count.textContent = progressLabel(progress.chapters[chapter.number]);
+    });
+    document.querySelectorAll("#sectionNav [data-section-jump]").forEach(function (button) {
+      var section = null;
+      ESG_CHAPTERS.forEach(function (chapter) {
+        (chapter.sections || []).forEach(function (item) {
+          if (item.id === button.dataset.sectionJump) section = item;
+        });
+      });
+      if (!section) return;
+      var name = button.querySelector(".sec-name");
+      var count = button.querySelector(".sec-progress");
+      if (name) name.textContent = section.code + "　" + section.title;
+      if (count) count.textContent = progressLabel(progress.sections[section.id]);
+      else button.textContent = section.code + "　" + section.title + "（" + progressLabel(progress.sections[section.id]) + "）";
+    });
+    document.querySelectorAll("details.topic").forEach(function (details) {
+      var sectionId = details.id ? details.id.replace(/^sec-/, "") : "";
+      var summary = details.querySelector("summary");
+      if (!summary || !sectionId) return;
+      var section = null;
+      ESG_CHAPTERS.forEach(function (chapter) {
+        (chapter.sections || []).forEach(function (item) {
+          if (item.id === sectionId) section = item;
+        });
+      });
+      if (!section) return;
+      summary.textContent = section.code + "　" + section.title + "（" + progressLabel(progress.sections[section.id]) + "）";
+    });
+  }
+
+  function fieldIsBlank(fieldId) {
+    if (fieldId === "companyName") return ESGReport.isBlank(state.companyName);
+    if (fieldId === "reportYear") return ESGReport.isBlank(state.reportYear);
+    var value = state.values[fieldId];
+    if (Array.isArray(value)) return value.filter(function (item) { return !ESGReport.isBlank(item); }).length === 0;
+    return ESGReport.isBlank(value);
+  }
+
+  function refreshBlankMarks() {
+    document.querySelectorAll("[data-required-field]").forEach(function (wrap) {
+      var id = wrap.dataset.requiredField;
+      var blank = fieldIsBlank(id);
+      var control = wrap.querySelector("input, textarea, select, .checks");
+      if (control) control.classList.toggle("is-blank", blank);
+      var badge = wrap.querySelector("[data-gap-for]");
+      if (badge) badge.hidden = !blank;
+    });
+    document.querySelectorAll("input[data-required-cell]").forEach(function (input) {
+      input.classList.toggle("is-blank", ESGReport.isBlank(input.value));
+    });
+  }
+
+  function setMode(mode) {
+    viewMode = mode === "preview" ? "preview" : "fill";
+    var app = document.getElementById("app");
+    var preview = document.getElementById("preview");
+    var fillBtn = document.getElementById("modeFill");
+    var previewBtn = document.getElementById("modePreview");
+    if (app) app.hidden = viewMode !== "fill";
+    if (preview) preview.hidden = viewMode !== "preview";
+    if (fillBtn) {
+      fillBtn.classList.toggle("active", viewMode === "fill");
+      fillBtn.setAttribute("aria-pressed", viewMode === "fill" ? "true" : "false");
+    }
+    if (previewBtn) {
+      previewBtn.classList.toggle("active", viewMode === "preview");
+      previewBtn.setAttribute("aria-pressed", viewMode === "preview" ? "true" : "false");
+    }
+    if (viewMode === "preview") refreshPreview();
+  }
+
+  function closeDrawer() {
+    document.body.classList.remove("nav-open");
+    var toggle = document.getElementById("navToggle");
+    var backdrop = document.getElementById("navBackdrop");
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+    if (backdrop) backdrop.hidden = true;
+  }
+
+  function openScanPanel() {
+    setMode("fill");
+    settingsOpen = true;
+    var settings = document.getElementById("reportSettings");
+    if (settings) settings.open = true;
+    var input = document.getElementById("scanFiles");
+    var label = document.getElementById("scanFileBtn");
+    var area = document.getElementById("scanArea");
+    if (area) area.scrollIntoView({ block: "center" });
+    if (label) label.focus();
+    else if (input) input.focus();
+    closeDrawer();
+  }
+
+  function scanItemText(item) {
+    if (item && typeof item === "object") return item.text || "";
+    return String(item == null ? "" : item);
+  }
+
+  function scanItemJump(item) {
+    return item && typeof item === "object" ? item.jump : null;
+  }
+
+  function renderMissingPreview(missing) {
+    var list = document.getElementById("missingPreview");
+    if (!list) return;
+    list.textContent = "";
+    var intro = document.createElement("p");
+    intro.textContent = "以下列出本次已勾選主題中，尚未填寫的必填項目。沒有勾選的主題不列入，也不視為缺漏。空白的數字就是待補。";
+    list.appendChild(intro);
+    var reminder = document.createElement("p");
+    reminder.textContent = "提醒：" + missing.reminder;
+    list.appendChild(reminder);
+    var appendix = document.createElement("p");
+    appendix.textContent = ESGReport.APPENDIX_NOTE;
+    list.appendChild(appendix);
+    if (!missing.items.length) {
+      var done = document.createElement("p");
+      done.textContent = "本次已勾選的主題，沒有尚未填寫的必填欄位。";
+      list.appendChild(done);
+    } else {
+      var ol = document.createElement("ol");
+      missing.items.forEach(function (item, index) {
+        var li = document.createElement("li");
+        if (item.jump) {
+          var button = document.createElement("button");
+          button.type = "button";
+          button.className = "jump-link";
+          button.dataset.jumpIndex = String(index);
+          button.textContent = item.text;
+          li.appendChild(button);
+        } else {
+          li.textContent = item.text;
+        }
+        ol.appendChild(li);
+      });
+      list.appendChild(ol);
+    }
+    var evidence = state.scan && Array.isArray(state.scan.evidence) ? state.scan.evidence : [];
+    if (evidence.length) {
+      var lead = document.createElement("p");
+      lead.textContent = "建議佐證（依章節對照表。這不是報告書欄位，掃描時只看檔名和標題，沒有看到就列在下面）：";
+      list.appendChild(lead);
+      evidence.forEach(function (item) {
+        var line = document.createElement("p");
+        line.textContent = item.code + " " + item.title + "：" + item.text + (item.seen ? "　出處：" + item.where : "　這次還沒在檔名或標題看到");
+        list.appendChild(line);
+      });
+    }
+  }
+
   function refreshPreview() {
     var draft = ESGReport.buildDraft(ESG_CHAPTERS, state);
     var missing = ESGReport.buildMissing(ESG_CHAPTERS, state);
     var preview = document.getElementById("draftPreview");
-    var list = document.getElementById("missingPreview");
     var count = document.getElementById("missingCount");
     if (preview) preview.innerHTML = draft.fragment;
-    if (list) list.textContent = missing.text;
+    renderMissingPreview(missing);
     if (count) count.textContent = String(missing.items.length);
+    refreshProgress();
   }
 
   function refreshYearHeaders() {
@@ -165,6 +351,7 @@
         input.type = "checkbox";
         input.value = name;
         input.dataset.checkField = field.id;
+        if (!box.querySelector("input")) input.id = "f-" + field.id;
         input.checked = picked.indexOf(name) !== -1;
         label.appendChild(input);
         label.appendChild(document.createTextNode(name));
@@ -193,6 +380,7 @@
       el.dataset.repId = opt.repId;
       el.dataset.repIndex = String(opt.repIndex);
       el.dataset.repKey = opt.repKey;
+      el.id = "r-" + opt.repId + "-" + opt.repIndex + "-" + opt.repKey;
       return;
     }
     el.dataset.field = field.id;
@@ -217,7 +405,18 @@
         opt.inputId = "f-" + field.id;
         label.htmlFor = opt.inputId;
       }
-      wrap.appendChild(label);
+      var head = document.createElement("div");
+      head.className = "field-head";
+      head.appendChild(label);
+      if (!opt.repId && field.required) {
+        var badge = document.createElement("span");
+        badge.className = "gap-badge";
+        badge.dataset.gapFor = field.id;
+        badge.textContent = "待補";
+        badge.hidden = true;
+        head.appendChild(badge);
+      }
+      wrap.appendChild(head);
     } else {
       var heading = document.createElement("h4");
       heading.textContent = field.label;
@@ -230,6 +429,7 @@
       wrap.appendChild(hint);
     }
     wrap.appendChild(fieldControl(field, opt));
+    if (!opt.repId && field.required) wrap.dataset.requiredField = field.id;
     if (!opt.repId && field.type !== "table" && field.type !== "repeater") {
       var note = sourceBox("v:" + field.id);
       if (note) wrap.appendChild(note);
@@ -240,6 +440,7 @@
   function renderTable(field) {
     var wrap = document.createElement("div");
     wrap.className = "table-wrap";
+    wrap.id = "table-" + field.id;
     var table = document.createElement("table");
     if (field.caption) {
       var caption = document.createElement("caption");
@@ -269,7 +470,7 @@
       th.textContent = ESGReport.rowLabel(row);
       tr.appendChild(th);
       columns.forEach(function (column) {
-        tr.appendChild(cellInput(field.id, row.id, column, ESGReport.rowLabel(row)));
+        tr.appendChild(cellInput(field.id, row.id, column, ESGReport.rowLabel(row), !!row.required));
       });
       body.appendChild(tr);
     }
@@ -285,6 +486,7 @@
       name.dataset.extraTable = field.id;
       name.dataset.extraIndex = String(index);
       name.dataset.extraPart = "name";
+      name.id = "x-" + field.id + "-" + index + "-name";
       name.setAttribute("aria-label", "自訂項目名稱");
       th.appendChild(name);
       var del = document.createElement("button");
@@ -306,6 +508,7 @@
         input.dataset.extraIndex = String(index);
         input.dataset.extraPart = "cell";
         input.dataset.extraCol = column.id;
+        input.id = "x-" + field.id + "-" + index + "-" + column.id;
         input.setAttribute("aria-label", (extra.name || "自訂項目") + " " + column.label);
         td.appendChild(input);
         tr.appendChild(td);
@@ -332,16 +535,19 @@
     return wrap;
   }
 
-  function cellInput(tableId, rowId, column, rowName) {
+  function cellInput(tableId, rowId, column, rowName, required) {
     var td = document.createElement("td");
+    td.className = "num-cell";
     var input = document.createElement("input");
     input.type = "text";
     input.inputMode = "decimal";
     input.className = "num";
+    if (required) input.dataset.requiredCell = "1";
     input.autocomplete = "off";
     input.dataset.cellTable = tableId;
     input.dataset.cellRow = rowId;
     input.dataset.cellCol = column.id;
+    input.id = "c-" + tableId + "-" + rowId + "-" + column.id;
     input.value = cellValue(tableId, rowId, column.id);
     input.setAttribute("aria-label", rowName + " " + column.label);
     td.appendChild(input);
@@ -422,6 +628,14 @@
     input.value = bind === "company" ? state.companyName : state.reportYear;
     wrap.appendChild(label);
     wrap.appendChild(input);
+    if (required) {
+      wrap.dataset.requiredField = id;
+      var badge = document.createElement("span");
+      badge.className = "gap-badge";
+      badge.dataset.gapFor = id;
+      badge.textContent = "待補";
+      wrap.appendChild(badge);
+    }
     var note = sourceBox(bind === "company" ? "company" : "year");
     if (note) wrap.appendChild(note);
     return wrap;
@@ -477,29 +691,92 @@
     return card;
   }
 
+  function currentChapter() {
+    var current = null;
+    ESG_CHAPTERS.forEach(function (chapter) {
+      if (chapter.number === activeChapter) current = chapter;
+    });
+    return current || ESG_CHAPTERS[0];
+  }
+
   function renderChapterNav() {
-    var nav = document.createElement("nav");
-    nav.className = "chapter-nav";
-    nav.setAttribute("aria-label", "章節切換");
+    var nav = document.getElementById("chapterNav");
+    if (!nav) return;
+    nav.textContent = "";
+    var progress = ESGReport.buildProgress ? ESGReport.buildProgress(ESG_CHAPTERS, state) : { chapters: {}, sections: {} };
     ESG_CHAPTERS.forEach(function (chapter) {
       var button = document.createElement("button");
       button.type = "button";
       button.dataset.chapter = chapter.number;
-      button.className = chapter.number === activeChapter ? "active" : "secondary";
-      button.textContent = "第 " + chapter.number + " 章　" + chapter.title;
+      var active = chapter.number === activeChapter;
+      button.className = active ? "active" : "secondary";
+      if (active) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+      var name = document.createElement("span");
+      name.className = "ch-name";
+      var number = document.createElement("span");
+      number.className = "ch-no";
+      number.textContent = chapter.number;
+      name.appendChild(number);
+      name.appendChild(document.createTextNode("　" + chapter.title));
+      var count = document.createElement("span");
+      count.className = "ch-progress";
+      count.textContent = progressLabel(progress.chapters[chapter.number]);
+      button.appendChild(name);
+      button.appendChild(count);
       nav.appendChild(button);
     });
-    return nav;
+    renderSectionNav(progress);
+    updateBreadcrumb();
+  }
+
+  function renderSectionNav(progress) {
+    var box = document.getElementById("sectionNav");
+    if (!box) return;
+    box.textContent = "";
+    var chapter = currentChapter();
+    if (!chapter) return;
+    (chapter.sections || []).forEach(function (section) {
+      if (!state.topics[section.id]) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.dataset.sectionJump = section.id;
+      button.className = section.id === activeSection ? "active" : "";
+      var name = document.createElement("span");
+      name.className = "sec-name";
+      name.textContent = section.code + "　" + section.title;
+      var count = document.createElement("span");
+      count.className = "sec-progress";
+      count.textContent = progressLabel(progress.sections[section.id]);
+      button.appendChild(name);
+      button.appendChild(count);
+      box.appendChild(button);
+    });
+  }
+
+  function updateBreadcrumb() {
+    var el = document.getElementById("breadcrumb");
+    var chapter = currentChapter();
+    if (!el || !chapter) return;
+    var text = "第 " + chapter.number + " 章　" + chapter.title;
+    if (activeSection) {
+      (chapter.sections || []).forEach(function (section) {
+        if (section.id === activeSection) text += " ／ " + section.code + "　" + section.title;
+      });
+    }
+    el.textContent = text;
   }
 
   function renderSection(section) {
     var details = document.createElement("details");
     details.className = "topic";
     details.id = "sec-" + section.id;
-    details.open = true;
+    details.dataset.section = section.id;
+    details.open = !!openTopics[section.id];
     details.hidden = !state.topics[section.id];
     var summary = document.createElement("summary");
-    summary.textContent = section.code + "　" + section.title;
+    var progress = ESGReport.buildProgress ? ESGReport.buildProgress(ESG_CHAPTERS, state) : { sections: {} };
+    summary.textContent = section.code + "　" + section.title + "（" + progressLabel(progress.sections[section.id]) + "）";
     details.appendChild(summary);
     if (section.intro) {
       var intro = document.createElement("p");
@@ -573,17 +850,22 @@
     if (!entry) return null;
     var has = entry.gri || entry.esg || entry.griFocus || entry.esgFocus || (entry.evidence && entry.evidence.length) || entry.crossRef || entry.tip;
     if (!has) return null;
-    var box = document.createElement("div");
+    var box = document.createElement("details");
     box.className = "outline";
+    var summary = document.createElement("summary");
+    summary.textContent = "GRI／ESG 評鑑對照　" + entry.code + "　" + entry.title;
+    box.appendChild(summary);
+    var body = document.createElement("div");
+    body.className = "outline-body";
     var title = document.createElement("p");
     title.className = "outline-title";
     title.textContent = "章節對照第 " + entry.row + " 列　" + entry.code + "　" + entry.title + "（這是對照，不是公司已填的內容）";
-    box.appendChild(title);
+    body.appendChild(title);
     function line(label, text) {
       if (!text) return;
       var p = document.createElement("p");
       p.textContent = label + text;
-      box.appendChild(p);
+      body.appendChild(p);
     }
     line("GRI 揭露編號：", entry.gri);
     line("116 年 ESG 評鑑代號：", entry.esg);
@@ -594,7 +876,7 @@
         var p = document.createElement("p");
         p.className = "hint";
         p.textContent = item.code + " 評鑑主題：" + item.topic + "。主要採認位置：" + item.where + "。評鑑明細第 " + item.row + " 列。";
-        box.appendChild(p);
+        body.appendChild(p);
       });
     }
     line("GRI 揭露重點：", entry.griFocus);
@@ -603,12 +885,12 @@
       var tip = document.createElement("p");
       tip.className = "hint";
       tip.textContent = entry.tip + "（只做畫面提示，不會寫進草稿）";
-      box.appendChild(tip);
+      body.appendChild(tip);
     }
     if (entry.evidence && entry.evidence.length) {
       var lead = document.createElement("p");
       lead.textContent = "建議向客戶索取的佐證。掃描時用檔名和標題核對，不會把這段文字寫進報告書：";
-      box.appendChild(lead);
+      body.appendChild(lead);
       var list = document.createElement("ul");
       entry.evidence.forEach(function (item) {
         var seen = null;
@@ -621,14 +903,15 @@
         li.textContent = item.text + (seen ? (seen.seen ? "　已看到：" + seen.where : "　這次還沒在檔名或標題看到") : "");
         list.appendChild(li);
       });
-      box.appendChild(list);
+      body.appendChild(list);
     }
     if (entry.crossRef) {
       var note = document.createElement("p");
       note.className = "cross-ref";
       note.textContent = entry.crossRef.code + "　" + entry.crossRef.title + "（對照表第 " + entry.crossRef.row + " 列）對應 " + entry.crossRef.esg + "，評鑑重點：" + entry.crossRef.esgFocus + "。" + entry.crossRef.note;
-      box.appendChild(note);
+      body.appendChild(note);
     }
+    box.appendChild(body);
     return box;
   }
 
@@ -646,6 +929,8 @@
     row.className = "row-actions";
     var label = document.createElement("label");
     label.className = "file-btn";
+    label.id = "scanFileBtn";
+    label.tabIndex = 0;
     label.textContent = "選擇檔案";
     var input = document.createElement("input");
     input.type = "file";
@@ -663,31 +948,51 @@
     var picked = document.createElement("p");
     picked.id = "scanPicked";
     picked.className = "hint";
-    picked.textContent = "還沒選擇檔案。";
+    picked.textContent = scanPickedText();
     card.appendChild(picked);
     if (state.scan && state.scan.summary) {
       var summary = document.createElement("p");
       summary.className = "scan-summary";
       summary.textContent = state.scan.summary;
       card.appendChild(summary);
-      function dump(heading, items) {
+      function dump(heading, items, clickable) {
         if (!items || !items.length) return;
         var h = document.createElement("p");
         h.textContent = heading;
         card.appendChild(h);
         var list = document.createElement("ul");
-        items.forEach(function (item) {
+        items.forEach(function (item, index) {
           var li = document.createElement("li");
-          li.textContent = item;
+          var jump = clickable ? scanItemJump(item) : null;
+          if (jump) {
+            var button = document.createElement("button");
+            button.type = "button";
+            button.className = "scan-jump";
+            button.dataset.scanJump = String(index);
+            button.textContent = scanItemText(item);
+            li.appendChild(button);
+          } else {
+            li.textContent = scanItemText(item);
+          }
           list.appendChild(li);
         });
         card.appendChild(list);
       }
-      dump("這次帶入：", state.scan.filled);
-      dump("沒有帶入：", state.scan.conflicts);
-      dump("讀檔說明：", state.scan.notes);
+      dump("這次帶入：", state.scan.filled, true);
+      dump("沒有帶入：", state.scan.conflicts, false);
+      dump("讀檔說明：", state.scan.notes, false);
     }
     return card;
+  }
+
+  function scanPickedText() {
+    if (state.scan && state.scan.summary) {
+      var names = (state.scan.files || []).map(function (file) { return file.file; }).filter(Boolean);
+      if (names.length) return "掃描完成：" + names.join("、");
+      return "掃描完成。";
+    }
+    if (lastScanNames.length) return "已選：" + lastScanNames.join("、");
+    return "還沒選擇檔案。";
   }
 
   function render() {
@@ -698,22 +1003,48 @@
       root.textContent = "程式沒有載入完整。請確認 index.html、css 與 js 資料夾放在一起後再重新開啟。";
       return;
     }
-    var lead = document.createElement("h2");
-    lead.textContent = "開始填寫";
-    root.appendChild(lead);
-    root.appendChild(renderBasic());
-    root.appendChild(renderScan());
-    root.appendChild(renderTopics());
-    root.appendChild(renderChapterNav());
-    var current = null;
-    ESG_CHAPTERS.forEach(function (chapter) {
-      if (chapter.number === activeChapter) current = chapter;
-    });
-    if (!current) current = ESG_CHAPTERS[0];
+    var settings = document.createElement("details");
+    settings.className = "report-settings";
+    settings.id = "reportSettings";
+    settings.open = settingsOpen;
+    var settingsSummary = document.createElement("summary");
+    settingsSummary.textContent = "報告書設定";
+    settings.appendChild(settingsSummary);
+    settings.appendChild(renderBasic());
+    var scanCard = renderScan();
+    scanCard.id = "scanArea";
+    settings.appendChild(scanCard);
+    settings.appendChild(renderTopics());
+    root.appendChild(settings);
+    renderChapterNav();
+    var current = currentChapter();
     if (current) {
+      var chapterHead = document.createElement("div");
+      chapterHead.className = "chapter-head";
+      var chapNo = document.createElement("span");
+      chapNo.className = "chap-no";
+      chapNo.textContent = current.number;
       var chapterTitle = document.createElement("h2");
-      chapterTitle.textContent = "第 " + current.number + " 章　" + current.title;
-      root.appendChild(chapterTitle);
+      chapterTitle.id = "chapterTitle";
+      chapterTitle.textContent = current.title;
+      chapterHead.appendChild(chapNo);
+      chapterHead.appendChild(chapterTitle);
+      root.appendChild(chapterHead);
+      var topicActions = document.createElement("div");
+      topicActions.className = "row-actions";
+      var expand = document.createElement("button");
+      expand.type = "button";
+      expand.className = "secondary";
+      expand.dataset.expandTopics = "1";
+      expand.textContent = "全部展開";
+      var collapse = document.createElement("button");
+      collapse.type = "button";
+      collapse.className = "secondary";
+      collapse.dataset.expandTopics = "0";
+      collapse.textContent = "全部收合";
+      topicActions.appendChild(expand);
+      topicActions.appendChild(collapse);
+      root.appendChild(topicActions);
       var chapterOutline = renderOutline(outlineEntry(current.number));
       if (chapterOutline) root.appendChild(chapterOutline);
       (current.sections || []).forEach(function (section) {
@@ -722,6 +1053,8 @@
     }
     refreshVisibility();
     refreshYearHeaders();
+    refreshBlankMarks();
+    setMode(viewMode);
     queuePreview();
   }
 
@@ -786,6 +1119,7 @@
     }
     save();
     refreshVisibility();
+    refreshBlankMarks();
     queuePreview();
   }
 
@@ -799,12 +1133,208 @@
     }
   }
 
+  function jumpSelector(jump) {
+    if (!jump) return "";
+    if (jump.kind === "company") return "#companyName";
+    if (jump.kind === "year") return "#reportYear";
+    if (jump.kind === "field") return "#f-" + jump.id;
+    if (jump.kind === "table") return "#table-" + jump.id;
+    if (jump.kind === "section") return "#sec-" + jump.section;
+    if (jump.kind === "cell") return "#c-" + jump.table + "-" + jump.row + "-" + jump.col;
+    if (jump.kind === "extra") {
+      if (jump.part === "name") return "#x-" + jump.table + "-" + jump.index + "-name";
+      return "#x-" + jump.table + "-" + jump.index + "-" + jump.col;
+    }
+    if (jump.kind === "rep") return "#r-" + jump.id + "-" + jump.index + "-" + jump.key;
+    return "";
+  }
+
+  function focusJump(jump) {
+    var selector = jumpSelector(jump);
+    var el = selector ? document.querySelector(selector) : null;
+    if (!el && jump && jump.section) el = document.getElementById("sec-" + jump.section);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    if (typeof el.focus === "function") el.focus();
+  }
+
+  function jumpTo(jump) {
+    if (!jump) return;
+    setMode("fill");
+    if (jump.kind === "company" || jump.kind === "year") settingsOpen = true;
+    if (jump.chapter) activeChapter = String(jump.chapter);
+    if (jump.section) {
+      openTopics[jump.section] = true;
+      activeSection = jump.section;
+    }
+    pendingJump = jump;
+    render();
+    if (jump.kind === "company" || jump.kind === "year") {
+      var settings = document.getElementById("reportSettings");
+      if (settings) settings.open = true;
+    }
+    focusJump(jump);
+    pendingJump = null;
+    closeDrawer();
+  }
+
+  function jumpNextBlank() {
+    var missing = ESGReport.buildMissing(ESG_CHAPTERS, state);
+    if (!missing.items.length) {
+      setStatus("目前沒有空白的必填欄。");
+      return;
+    }
+    if (nextBlankIndex >= missing.items.length) nextBlankIndex = 0;
+    var item = missing.items[nextBlankIndex];
+    nextBlankIndex += 1;
+    if (item && item.jump) jumpTo(item.jump);
+    else setStatus("這一項沒有對應的欄位。");
+  }
+
+  function fieldCatalog() {
+    var rows = [];
+    rows.push({ label: "公司名稱", code: "基本資料", chapter: "", section: "", jump: { kind: "company" } });
+    rows.push({ label: "報告年度", code: "基本資料", chapter: "", section: "", jump: { kind: "year" } });
+    ESG_CHAPTERS.forEach(function (chapter) {
+      (chapter.sections || []).forEach(function (section) {
+        (section.parts || []).forEach(function (part) {
+          (part.clusters || []).forEach(function (cluster) {
+            (cluster.fields || []).forEach(function (field) {
+              rows.push({
+                label: field.label,
+                code: section.code,
+                part: part.code,
+                chapter: chapter.number,
+                section: section.id,
+                title: section.title,
+                jump: { kind: field.type === "table" ? "table" : (field.type === "repeater" ? "section" : "field"), id: field.id, chapter: chapter.number, section: section.id }
+              });
+              if (field.type === "table") {
+                (field.rows || []).concat(field.footerRows || []).forEach(function (row) {
+                  ESGReport.columnsOf(field, state).forEach(function (column) {
+                    rows.push({
+                      label: field.label + "／" + ESGReport.rowLabel(row) + "／" + column.label,
+                      code: section.code,
+                      part: part.code,
+                      chapter: chapter.number,
+                      section: section.id,
+                      title: section.title,
+                      jump: { kind: "cell", table: field.id, row: row.id, col: column.id, chapter: chapter.number, section: section.id }
+                    });
+                  });
+                });
+              }
+              if (field.type === "repeater") {
+                (field.fields || []).forEach(function (sub) {
+                  rows.push({
+                    label: field.label + "／" + sub.label,
+                    code: section.code,
+                    part: part.code,
+                    chapter: chapter.number,
+                    section: section.id,
+                    title: section.title,
+                    jump: { kind: "rep", id: field.id, index: 0, key: sub.id, chapter: chapter.number, section: section.id }
+                  });
+                });
+              }
+            });
+          });
+        });
+      });
+    });
+    return rows;
+  }
+
+  function renderSearchResults(query) {
+    var box = document.getElementById("searchResults");
+    if (!box) return;
+    var text = String(query || "").trim().toLowerCase();
+    box.textContent = "";
+    if (!text) {
+      box.hidden = true;
+      return;
+    }
+    var hits = fieldCatalog().filter(function (item) {
+      var hay = [item.label, item.code, item.part, item.title, "第" + item.chapter + "章"].join(" ").toLowerCase();
+      return hay.indexOf(text) !== -1;
+    }).slice(0, 40);
+    box.hidden = false;
+    if (!hits.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "沒有符合的欄位。";
+      box.appendChild(empty);
+      return;
+    }
+    var list = document.createElement("ul");
+    hits.forEach(function (item) {
+      var li = document.createElement("li");
+      var button = document.createElement("button");
+      button.type = "button";
+      button.dataset.searchJump = "1";
+      button._jump = item.jump;
+      button.textContent = (item.code ? item.code + "　" : "") + item.label;
+      li.appendChild(button);
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+  }
+
+  function currentChapterSections() {
+    var current = null;
+    ESG_CHAPTERS.forEach(function (chapter) {
+      if (chapter.number === activeChapter) current = chapter;
+    });
+    return current ? current.sections || [] : [];
+  }
+
   function handleClick(event) {
+    var searchButton = event.target.closest("[data-search-jump]");
+    if (searchButton && searchButton._jump) {
+      jumpTo(searchButton._jump);
+      var results = document.getElementById("searchResults");
+      if (results) results.hidden = true;
+      return;
+    }
+    var jumpButton = event.target.closest("[data-jump-index]");
+    if (jumpButton) {
+      var missing = ESGReport.buildMissing(ESG_CHAPTERS, state);
+      var item = missing.items[Number(jumpButton.dataset.jumpIndex)];
+      if (item && item.jump) jumpTo(item.jump);
+      return;
+    }
+    var scanButton = event.target.closest("[data-scan-jump]");
+    if (scanButton && state.scan && state.scan.filled) {
+      var filledItem = state.scan.filled[Number(scanButton.dataset.scanJump)];
+      var filledJump = scanItemJump(filledItem);
+      if (filledJump) jumpTo(filledJump);
+      return;
+    }
     var button = event.target.closest("button");
     if (!button) return;
     if (button.dataset.chapter) {
+      setMode("fill");
       activeChapter = button.dataset.chapter;
-      rerender();
+      activeSection = "";
+      render();
+      var title = document.getElementById("chapterTitle");
+      if (title) title.scrollIntoView({ block: "start" });
+      closeDrawer();
+      return;
+    }
+    if (button.dataset.sectionJump) {
+      jumpTo({ chapter: activeChapter, section: button.dataset.sectionJump, kind: "section" });
+      var sectionEl = document.getElementById("sec-" + button.dataset.sectionJump);
+      if (sectionEl) sectionEl.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (button.dataset.expandTopics != null) {
+      var open = button.dataset.expandTopics === "1";
+      currentChapterSections().forEach(function (section) {
+        openTopics[section.id] = open;
+        var details = document.getElementById("sec-" + section.id);
+        if (details) details.open = open;
+      });
       return;
     }
     if (button.dataset.setAll != null) {
@@ -915,6 +1445,7 @@
         var raw = ESGReport.parseBackup(String(reader.result || ""));
         if (!window.confirm("匯入會用備份檔覆蓋目前畫面上的內容。要繼續嗎？")) return;
         state = ESGReport.normalizeState(raw, ESG_CHAPTERS);
+        settingsOpen = basicsNeedOpen(state);
         save();
         render();
         setStatus("已從備份還原。");
@@ -933,12 +1464,63 @@
       if (target && target.id === "scanFiles") {
         var picked = document.getElementById("scanPicked");
         var names = target.files ? Array.prototype.map.call(target.files, function (file) { return file.name; }) : [];
+        lastScanNames = names;
         if (picked) picked.textContent = names.length ? "已選：" + names.join("、") : "還沒選擇檔案。";
         return;
       }
       handleEdit(event);
     });
     app.addEventListener("click", handleClick);
+    app.addEventListener("toggle", function (event) {
+      var details = event.target;
+      if (!details || !details.classList) return;
+      if (details.id === "reportSettings") settingsOpen = !!details.open;
+      if (!details.classList.contains("topic")) return;
+      if (details.dataset.section) {
+        openTopics[details.dataset.section] = !!details.open;
+        if (details.open) {
+          activeSection = details.dataset.section;
+          updateBreadcrumb();
+        }
+      }
+    }, true);
+    var chapterNav = document.getElementById("chapterNav");
+    if (chapterNav) chapterNav.addEventListener("click", handleClick);
+    var sectionNav = document.getElementById("sectionNav");
+    if (sectionNav) sectionNav.addEventListener("click", handleClick);
+    var sidebar = document.getElementById("sidebar");
+    if (sidebar) sidebar.addEventListener("click", handleClick);
+    var missingBox = document.getElementById("missingPreview");
+    if (missingBox) missingBox.addEventListener("click", handleClick);
+    var searchResults = document.getElementById("searchResults");
+    if (searchResults) searchResults.addEventListener("click", handleClick);
+    var jumpNext = document.getElementById("jumpNextBlank");
+    if (jumpNext) jumpNext.addEventListener("click", jumpNextBlank);
+    var search = document.getElementById("fieldSearch");
+    if (search) {
+      search.addEventListener("input", function () { renderSearchResults(search.value); });
+    }
+    var modeFill = document.getElementById("modeFill");
+    var modePreview = document.getElementById("modePreview");
+    if (modeFill) modeFill.addEventListener("click", function () { setMode("fill"); });
+    if (modePreview) modePreview.addEventListener("click", function () { setMode("preview"); });
+    var scanJumpBtn = document.getElementById("scanJumpBtn");
+    if (scanJumpBtn) scanJumpBtn.addEventListener("click", openScanPanel);
+    var navToggle = document.getElementById("navToggle");
+    var navBackdrop = document.getElementById("navBackdrop");
+    if (navToggle) {
+      navToggle.addEventListener("click", function () {
+        var open = !document.body.classList.contains("nav-open");
+        document.body.classList.toggle("nav-open", open);
+        navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+        if (navBackdrop) navBackdrop.hidden = !open;
+      });
+    }
+    if (navBackdrop) navBackdrop.addEventListener("click", closeDrawer);
+    document.addEventListener("click", function (event) {
+      var more = document.getElementById("moreMenu");
+      if (more && more.open && !more.contains(event.target)) more.open = false;
+    });
     document.getElementById("exportDraftHtml").addEventListener("click", function () { exportDraft("html"); });
     document.getElementById("exportDraftTxt").addEventListener("click", function () { exportDraft("txt"); });
     document.getElementById("exportMissing").addEventListener("click", exportMissing);
@@ -951,6 +1533,10 @@
     document.getElementById("clearData").addEventListener("click", function () {
       if (!window.confirm("要清除這台瀏覽器裡儲存的填寫內容嗎？清除後無法復原。若需要留底，請先匯出備份。")) return;
       state = ESGReport.emptyState(ESG_CHAPTERS);
+      openTopics = {};
+      lastScanNames = [];
+      nextBlankIndex = 0;
+      settingsOpen = true;
       save();
       render();
       setStatus("已清除這台瀏覽器裡的填寫內容。");

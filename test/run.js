@@ -146,6 +146,19 @@ assert(draft.text.indexOf("標竿寫法") === -1, "tips stay out of draft");
 assert(draft.text.indexOf("6.02.1") < draft.text.indexOf("6.02.2"), "ghg subsection order");
 assert(draft.text.indexOf("IPCC") === -1, "optional scenario omitted");
 assert(draft.text.indexOf("內部碳定價") === -1, "optional carbon price omitted");
+assert(draft.html.indexOf("目錄") !== -1, "html draft has toc");
+assert(draft.html.indexOf("page-break-after:avoid") !== -1, "html keeps headings with content");
+assert(draft.html.indexOf("table-header-group") !== -1, "html repeats table headers");
+
+var emptyProgress = ESG.buildProgress(chapters, empty);
+var emptySlots = 0;
+var emptyFilled = 0;
+Object.keys(emptyProgress.sections).forEach(function (id) {
+  emptySlots += emptyProgress.sections[id].total;
+  emptyFilled += emptyProgress.sections[id].filled;
+});
+assert(emptyFilled === 0, "empty progress filled is 0");
+assert(emptySlots === missing.items.length - 2, "empty progress matches missing count " + emptySlots + " vs " + (missing.items.length - 2));
 
 var off = ESG.emptyState(chapters);
 Object.keys(off.topics).forEach(function (id) { off.topics[id] = id !== "s602" ? off.topics[id] : false; });
@@ -170,6 +183,16 @@ assert(scopeLine === "範疇一（tCO2e）｜2｜待補｜待補", "scope line "
 assert(totalLine === "總排放量（tCO2e）｜待補｜待補｜待補", "total not summed " + totalLine);
 assert(filledDraft.text.indexOf("2025年｜2024年｜2023年") !== -1, "year headings");
 assert(filledDraft.text.indexOf("範疇一 2 tCO2e") !== -1, "narrative uses typed scope 1");
+var filledProgress = ESG.buildProgress(chapters, filled);
+assert(filledProgress.sections.s602.filled >= 2, "filled scope cells count toward progress");
+var filledMissing = ESG.buildMissing(chapters, filled);
+var filledSlots = 0;
+var filledDone = 0;
+Object.keys(filledProgress.sections).forEach(function (id) {
+  filledSlots += filledProgress.sections[id].total;
+  filledDone += filledProgress.sections[id].filled;
+});
+assert(filledSlots - filledDone === filledMissing.items.length, "filled progress matches missing count " + (filledSlots - filledDone) + " vs " + filledMissing.items.length);
 assert(filledDraft.text.indexOf("範疇二 3 tCO2e") !== -1, "narrative uses typed scope 2");
 assert(filledDraft.text.indexOf("5 tCO2e") === -1, "does not invent sum 5");
 
@@ -185,6 +208,54 @@ blankYear.topics = filled.topics;
 var blankYearDraft = ESG.buildDraft(chapters, blankYear);
 assert(blankYearDraft.text.indexOf("報告年度｜報告年度-1｜報告年度-2") !== -1, "blank year headings");
 assert(blankYearDraft.text.indexOf("2024年") === -1, "does not invent 2024");
+
+var blankUnits = ESG.buildDraft(chapters, ESG.emptyState(chapters));
+assert(blankUnits.text.indexOf("本公司選用之基準年為待補年") === -1, "blank base year does not keep 年");
+assert(blankUnits.html.indexOf("本公司選用之基準年為待補年") === -1, "html blank base year does not keep 年");
+assert(blankUnits.text.indexOf("本公司選用之基準年為待補。") !== -1, "blank base year shows 待補");
+assert(blankUnits.html.indexOf("本公司選用之基準年為<span class=\"gap\">待補</span>。") !== -1, "html blank base year shows 待補");
+assert(blankUnits.text.indexOf("待補成立於待補年") === -1, "blank founded year does not keep 年");
+assert(blankUnits.text.indexOf("待補成立於待補，") !== -1, "blank founded year shows 待補");
+assert(blankUnits.text.indexOf("為待補年待補月待補日") === -1, "blank report dates do not keep 年月日");
+assert(blankUnits.text.indexOf("為待補至待補，") !== -1, "blank report dates show 待補");
+assert(blankUnits.html.indexOf("為<span class=\"gap\">待補</span>至<span class=\"gap\">待補</span>，") !== -1, "html blank report dates show 待補");
+assert(blankUnits.text.indexOf("節能專案自待補年開始導入，節約量之基準年為待補年") === -1, "blank energy years do not keep 年");
+assert(blankUnits.text.indexOf("節能專案自待補開始導入，節約量之基準年為待補。") !== -1, "blank energy years show 待補");
+assert(!/待補年(?!度|底|報)/.test(blankUnits.text), "blank draft has no 待補年 unit");
+assert(blankUnits.html.indexOf(">待補年") === -1 && blankUnits.html.indexOf("待補年。") === -1, "blank html has no 待補年 unit");
+assert(!/待補月(?!份)/.test(blankUnits.text), "blank draft has no 待補月 unit");
+assert(!/待補日(?!期)/.test(blankUnits.text), "blank draft has no 待補日 unit");
+assert(blankUnits.text.indexOf("待補年報") !== -1, "blank year keeps 年報 wording");
+assert(blankUnits.text.indexOf("截至待補年底止") !== -1, "blank year keeps 年底 wording");
+
+var typedYear = ESG.emptyState(chapters);
+typedYear.values.c602a_baseYear = "2020年";
+typedYear.values.c102_year = "1998年";
+typedYear.values.c603a_start = "2018年";
+typedYear.values.c603a_base = "2019年";
+typedYear.values.c103b_fromY = "2025年";
+typedYear.values.c103b_fromM = "1月";
+typedYear.values.c103b_fromD = "1日";
+typedYear.values.c103b_toY = "2025年";
+typedYear.values.c103b_toM = "12月";
+typedYear.values.c103b_toD = "31日";
+var typedYearDraft = ESG.buildDraft(chapters, typedYear);
+assert(typedYearDraft.text.indexOf("本公司選用之基準年為2020年。") !== -1, "typed 2020年 keeps one 年");
+assert(typedYearDraft.text.indexOf("2020年年") === -1, "typed 2020年 is not doubled");
+assert(typedYearDraft.html.indexOf("2020年年") === -1, "html typed 2020年 is not doubled");
+assert(typedYearDraft.text.indexOf("成立於1998年，") !== -1, "typed founded year keeps one 年");
+assert(typedYearDraft.text.indexOf("1998年年") === -1, "typed founded year is not doubled");
+assert(typedYearDraft.text.indexOf("節能專案自2018年開始導入，節約量之基準年為2019年。") !== -1, "typed energy years keep one 年");
+assert(typedYearDraft.text.indexOf("2018年年") === -1 && typedYearDraft.text.indexOf("2019年年") === -1, "typed energy years are not doubled");
+assert(typedYearDraft.text.indexOf("為2025年1月1日至2025年12月31日，") !== -1, "typed dates keep one unit each");
+assert(typedYearDraft.text.indexOf("年年") === -1 && typedYearDraft.text.indexOf("月月") === -1 && typedYearDraft.text.indexOf("日日") === -1, "typed date units are not doubled");
+assert(typedYear.values.c602a_baseYear === "2020年", "typed year value is unchanged");
+
+var plainYear = ESG.emptyState(chapters);
+plainYear.values.c602a_baseYear = "2020";
+var plainYearDraft = ESG.buildDraft(chapters, plainYear);
+assert(plainYearDraft.text.indexOf("本公司選用之基準年為2020年。") !== -1, "plain 2020 still gets 年");
+assert(plainYearDraft.html.indexOf("本公司選用之基準年為2020年。") !== -1, "html plain 2020 still gets 年");
 
 var oddYear = ESG.emptyState(chapters);
 oddYear.reportYear = "二○二五";
@@ -212,6 +283,9 @@ assert(threw, "rejects foreign json");
 var base = ESG.fileBase({ companyName: "公司:名", reportYear: "2025" }, chapters);
 assert(base.indexOf(":") === -1, "filename strips colon " + base);
 assert(base.indexOf("永續報告書") !== -1, "filename has report title");
+var blankBase = ESG.fileBase({ companyName: "", reportYear: "" }, chapters);
+assert(blankBase.split("永續報告書").length === 2, "blank filename does not repeat 永續報告書 " + blankBase);
+assert((base + "草稿.html").split("永續報告書").length === 2, "html export name does not repeat 永續報告書");
 
 ["js/app.js", "js/report.js", "js/chapters.js", "js/chapters/ch1.js", "js/chapters/ch2.js", "js/chapters/ch3.js", "js/chapters/ch4.js", "js/chapters/ch5.js", "js/chapters/ch6.js", "js/chapters/ch7.js", "js/outline.js", "js/office.js", "js/pdftext.js", "js/scan.js", "index.html", "css/app.css"].forEach(function (file) {
   var source = fs.readFileSync(path.join(root, file), "utf8");
@@ -321,6 +395,14 @@ assert(scanned.state.companyName === "青田實業股份有限公司", "scanned 
 assert(scanned.state.reportYear === "2025", "scanned year");
 assert(scanned.state.values.c602a_baseYear === "2019", "scanned base year");
 assert(scanned.state.tables.t602_ghg.scope1.y0 === "321", "scanned scope 1");
+assert(scanned.state.scan.filled.some(function (item) {
+  var text = typeof item === "string" ? item : item.text;
+  return text.indexOf("範疇一") !== -1 && text.indexOf("2025年") !== -1;
+}), "scan filled label uses year heading");
+assert(!scanned.state.scan.filled.some(function (item) {
+  var text = typeof item === "string" ? item : item.text;
+  return text.indexOf("／y0") !== -1;
+}), "scan filled label hides y0");
 assert(scanned.state.tables.t602_ghg.scope1["y-1"] === "300", "scanned prior scope 1");
 assert(scanned.state.tables.t602_ghg.scope2.y0 === "654", "scanned scope 2");
 assert(!scanned.state.tables.t602_ghg.total, "total not invented");

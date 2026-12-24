@@ -353,8 +353,43 @@
     return { text: String(value).trim(), gap: false };
   }
 
+  function unitAtStart(text) {
+    var raw = String(text || "");
+    if (raw.indexOf("年度") === 0) return "年度";
+    if (raw.indexOf("個月") === 0) return "";
+    var first = raw.charAt(0);
+    if (first !== "年" && first !== "月" && first !== "日") return "";
+    var next = raw.charAt(1);
+    if (first === "年" && (next === "底" || next === "初" || next === "中")) return "";
+    if (first === "月" && next === "份") return "";
+    if (first === "日" && (next === "期" || next === "曆")) return "";
+    return first;
+  }
+
+  function valueEndsWithUnit(value, unit) {
+    var text = String(value == null ? "" : value).trim();
+    if (!text || !unit) return false;
+    if (unit === "年度") return text.slice(-2) === "年度" || text.slice(-1) === "年";
+    return text.slice(-unit.length) === unit;
+  }
+
+  function dropDuplicateUnits(pieces) {
+    var i;
+    for (i = 0; i < pieces.length - 1; i++) {
+      var current = pieces[i];
+      var next = pieces[i + 1];
+      if (!next || !next.literal) continue;
+      var unit = unitAtStart(next.text);
+      if (!unit) continue;
+      var blankGap = current.gap && String(current.text || "") === GAP;
+      var alreadyHasUnit = !current.gap && valueEndsWithUnit(current.text, unit);
+      if (blankGap || alreadyHasUnit) next.text = String(next.text).slice(unit.length);
+    }
+    return pieces;
+  }
+
   function renderToken(token, state, fieldIndex) {
-    if (typeof token === "string") return { text: token, gap: false };
+    if (typeof token === "string") return { text: token, gap: false, literal: true };
     if (!token) return { text: "", gap: false };
     if (token.year !== undefined) return yearToken(state.reportYear, token.year);
     if (token.field) {
@@ -391,7 +426,7 @@
       pieces.push(piece);
     }
     if (!saw) return null;
-    return pieces;
+    return dropDuplicateUnits(pieces);
   }
 
   function chooseProse(cluster, state) {
@@ -750,13 +785,23 @@
     html += "<p class=\"note\">本草稿只放入本次有勾選的重大主題，並依第 1 章到第 7 章的順序排列。沒有填寫的內容以「待補」表示。數字沒有被估算、換算或加總。</p>";
     if (!model.chapters.length) {
       html += "<p>本次沒有勾選任何重大主題，所以這裡沒有第 1 章到第 7 章的內文。</p>";
+    } else {
+      html += "<nav class=\"toc\" aria-label=\"目錄\"><h2>目錄</h2><ol>";
+      model.chapters.forEach(function (chapter) {
+        html += "<li><a href=\"#ch-" + esc(chapter.number) + "\">" + esc(chapter.heading) + "</a><ol>";
+        chapter.sections.forEach(function (section) {
+          html += "<li><a href=\"#sec-" + esc(section.code) + "\">" + esc(section.code + "　" + section.title) + "</a></li>";
+        });
+        html += "</ol></li>";
+      });
+      html += "</ol></nav>";
     }
     model.chapters.forEach(function (chapter) {
-      html += "<h2>" + esc(chapter.heading) + "</h2>";
+      html += "<h2 id=\"ch-" + esc(chapter.number) + "\"><span class=\"chap-no\">" + esc(chapter.number) + "</span>　" + esc(chapter.title) + "</h2>";
       chapter.sections.forEach(function (section) {
-        html += "<h2>" + esc(section.code + "　" + section.title) + "</h2>";
+        html += "<h2 id=\"sec-" + esc(section.code) + "\">" + esc(section.code + "　" + section.title) + "</h2>";
         section.parts.forEach(function (part) {
-          if (part.showHeading) html += "<h3>" + esc(part.code + "　" + part.title) + "</h3>";
+          if (part.showHeading) html += "<h3 id=\"part-" + esc(part.code) + "\">" + esc(part.code + "　" + part.title) + "</h3>";
           part.groups.forEach(function (group) {
             html += "<h3>" + esc(group.title) + "</h3>";
             group.clusters.forEach(function (cluster) {
@@ -794,14 +839,19 @@
   }
 
   var DRAFT_CSS = [
-    "body{font-family:PMingLiU,MingLiU,'Microsoft JhengHei',serif;color:#1a1a1a;line-height:1.75;margin:24px;}",
-    "h1{font-size:22px;margin:0 0 8px;} h2{font-size:18px;margin:28px 0 8px;border-bottom:1px solid #222;padding-bottom:4px;}",
-    "h3{font-size:16px;margin:18px 0 6px;} h4{font-size:15px;margin:14px 0 4px;}",
+    "body{font-family:PMingLiU,MingLiU,'Songti TC','Noto Serif CJK TC',serif;color:#1c2430;line-height:1.8;margin:28px auto;max-width:860px;background:#fff;}",
+    "h1{font-size:26px;margin:0 0 8px;font-weight:700;} h2{font-size:20px;margin:32px 0 10px;border-bottom:1px solid #cbb89a;padding-bottom:6px;font-weight:700;}",
+    "h3{font-size:16px;margin:22px 0 4px;} h4{font-size:15px;margin:16px 0 4px;}",
+    ".chap-no{color:#8a6232;font-size:1.35em;margin-right:6px;}",
+    "h1,h2,h3,h4{page-break-after:avoid;break-after:avoid;}",
     "p{margin:6px 0 10px;white-space:pre-wrap;} table{border-collapse:collapse;width:100%;margin:8px 0 14px;}",
-    "th,td{border:1px solid #222;padding:4px 6px;vertical-align:top;font-size:14px;text-align:left;}",
-    "th{background:#f3f3f3;} caption{text-align:left;font-weight:700;margin-bottom:4px;}",
-    ".gap{font-weight:700;text-decoration:underline;} .note,.doc-kind,.cite{font-size:14px;}",
-    "@page{margin:16mm;}"
+    "thead{display:table-header-group;} tfoot{display:table-footer-group;} tr{page-break-inside:avoid;break-inside:avoid;}",
+    "th,td{border:1px solid #222;padding:8px 10px;vertical-align:top;font-size:14px;text-align:left;}",
+    "th{background:#f3eee4;} caption{text-align:left;font-weight:700;margin-bottom:4px;}",
+    ".gap{font-weight:700;text-decoration:underline;color:#8a3b12;} .note,.doc-kind,.cite{font-size:14px;}",
+    ".toc{margin:12px 0 24px;padding:12px 14px;border:1px solid #e2d9cc;} .toc ol,.toc ul{list-style:none;margin:4px 0 8px;padding-left:0;} .toc ol ol{margin:4px 0 8px;padding-left:1.2rem;} .toc li{margin:4px 0;line-height:1.7;} .toc a{color:#1D3A31;text-decoration:none;} .toc a:hover{text-decoration:underline;text-decoration-color:#A9784A;}",
+    "@page{margin:16mm;}",
+    "@media print{body{margin:0;max-width:none;} h1,h2,h3,h4{page-break-after:avoid;break-after:avoid;} thead{display:table-header-group;} table{page-break-inside:auto;} .toc{page-break-after:always;}}"
   ].join("");
 
   function plainTitle(model) {
@@ -827,18 +877,34 @@
     return section.code + " " + section.title + "／" + partTitle + "／" + GROUP_TITLE[cluster.group] + "／" + cluster.handbookItem + "／" + label;
   }
 
-  function pushMissing(items, section, part, cluster, label) {
-    items.push({ text: locationOf(section, part, cluster, label) });
+  function jumpOf(chapter, section, spec) {
+    var jump = {
+      chapter: chapter && chapter.number ? String(chapter.number) : "",
+      section: section && section.id ? section.id : ""
+    };
+    Object.keys(spec || {}).forEach(function (key) {
+      jump[key] = spec[key];
+    });
+    return jump;
   }
 
-  function collectField(items, section, part, cluster, field, state) {
+  function pushMissing(items, section, part, cluster, label, jump) {
+    items.push({ text: locationOf(section, part, cluster, label), jump: jump || null });
+  }
+
+  function collectField(items, chapter, section, part, cluster, field, state) {
     if (field.type === "table") {
       var columns = columnsOf(field, state);
       function scan(row) {
         if (!row.required) return;
         columns.forEach(function (column) {
           if (isBlank(getCell(state, field.id, row.id, column.id))) {
-            pushMissing(items, section, part, cluster, field.label + "／" + rowLabel(row) + "／" + column.label);
+            pushMissing(items, section, part, cluster, field.label + "／" + rowLabel(row) + "／" + column.label, jumpOf(chapter, section, {
+              kind: "cell",
+              table: field.id,
+              row: row.id,
+              col: column.id
+            }));
           }
         });
       }
@@ -847,10 +913,25 @@
       extraRows(state, field.id).forEach(function (extra, index) {
         if (!extraHasContent(extra)) return;
         var name = isBlank(extra.name) ? "自訂列" + (index + 1) : String(extra.name).trim();
-        if (isBlank(extra.name)) pushMissing(items, section, part, cluster, field.label + "／" + name + "／名稱");
+        if (isBlank(extra.name)) {
+          pushMissing(items, section, part, cluster, field.label + "／" + name + "／名稱", jumpOf(chapter, section, {
+            kind: "extra",
+            table: field.id,
+            index: index,
+            part: "name"
+          }));
+        }
         columns.forEach(function (column) {
           var raw = extra.cells ? extra.cells[column.id] : "";
-          if (isBlank(raw)) pushMissing(items, section, part, cluster, field.label + "／" + name + "／" + column.label);
+          if (isBlank(raw)) {
+            pushMissing(items, section, part, cluster, field.label + "／" + name + "／" + column.label, jumpOf(chapter, section, {
+              kind: "extra",
+              table: field.id,
+              index: index,
+              part: "cell",
+              col: column.id
+            }));
+          }
         });
       });
       return;
@@ -861,7 +942,12 @@
         (field.fields || []).forEach(function (sub) {
           if (!sub.required) return;
           if (isBlank(row[sub.id])) {
-            pushMissing(items, section, part, cluster, field.label + "／第" + (index + 1) + "列／" + sub.label);
+            pushMissing(items, section, part, cluster, field.label + "／第" + (index + 1) + "列／" + sub.label, jumpOf(chapter, section, {
+              kind: "rep",
+              id: field.id,
+              index: index,
+              key: sub.id
+            }));
           }
         });
       });
@@ -871,20 +957,95 @@
     if (field.type === "checks") {
       var picked = getValue(state, field.id);
       if (!Array.isArray(picked) || picked.filter(function (item) { return !isBlank(item); }).length === 0) {
-        pushMissing(items, section, part, cluster, field.label);
+        pushMissing(items, section, part, cluster, field.label, jumpOf(chapter, section, { kind: "field", id: field.id }));
       }
       return;
     }
     if (isBlank(getValue(state, field.id))) {
-      pushMissing(items, section, part, cluster, field.label);
+      pushMissing(items, section, part, cluster, field.label, jumpOf(chapter, section, { kind: "field", id: field.id }));
     }
+  }
+
+  function emptyCount() {
+    return { filled: 0, total: 0 };
+  }
+
+  function addCount(bucket, blank) {
+    if (!bucket) return;
+    bucket.total += 1;
+    if (!blank) bucket.filled += 1;
+  }
+
+  function countField(field, state, buckets) {
+    if (field.type === "table") {
+      var columns = columnsOf(field, state);
+      function scan(row) {
+        if (!row.required) return;
+        columns.forEach(function (column) {
+          var blank = isBlank(getCell(state, field.id, row.id, column.id));
+          buckets.forEach(function (bucket) { addCount(bucket, blank); });
+        });
+      }
+      (field.rows || []).forEach(scan);
+      (field.footerRows || []).forEach(scan);
+      extraRows(state, field.id).forEach(function (extra) {
+        if (!extraHasContent(extra)) return;
+        buckets.forEach(function (bucket) { addCount(bucket, isBlank(extra.name)); });
+        columns.forEach(function (column) {
+          var raw = extra.cells ? extra.cells[column.id] : "";
+          buckets.forEach(function (bucket) { addCount(bucket, isBlank(raw)); });
+        });
+      });
+      return;
+    }
+    if (field.type === "repeater") {
+      repeaterRows(state, field.id).forEach(function (row) {
+        if (!repeaterHasContent(row, field.fields)) return;
+        (field.fields || []).forEach(function (sub) {
+          if (!sub.required) return;
+          buckets.forEach(function (bucket) { addCount(bucket, isBlank(row[sub.id])); });
+        });
+      });
+      return;
+    }
+    if (!field.required) return;
+    if (field.type === "checks") {
+      var picked = getValue(state, field.id);
+      var blank = !Array.isArray(picked) || picked.filter(function (item) { return !isBlank(item); }).length === 0;
+      buckets.forEach(function (bucket) { addCount(bucket, blank); });
+      return;
+    }
+    buckets.forEach(function (bucket) { addCount(bucket, isBlank(getValue(state, field.id))); });
+  }
+
+  function buildProgress(chapters, rawState) {
+    var state = prep(rawState);
+    var chapterCounts = {};
+    var sectionCounts = {};
+    (chapters || []).forEach(function (chapter) {
+      chapterCounts[chapter.number] = emptyCount();
+      (chapter.sections || []).forEach(function (section) {
+        sectionCounts[section.id] = emptyCount();
+        if (!sectionOn(state, section)) return;
+        (section.parts || []).forEach(function (part) {
+          (part.clusters || []).forEach(function (cluster) {
+            if (!clusterShown(cluster, state)) return;
+            (cluster.fields || []).forEach(function (field) {
+              if (!isFieldVisible(field, state)) return;
+              countField(field, state, [chapterCounts[chapter.number], sectionCounts[section.id]]);
+            });
+          });
+        });
+      });
+    });
+    return { chapters: chapterCounts, sections: sectionCounts };
   }
 
   function buildMissing(chapters, rawState) {
     var state = prep(rawState);
     var items = [];
-    if (isBlank(state.companyName)) items.push({ text: "基本資料／公司名稱" });
-    if (isBlank(state.reportYear)) items.push({ text: "基本資料／報告年度" });
+    if (isBlank(state.companyName)) items.push({ text: "基本資料／公司名稱", jump: { kind: "company" } });
+    if (isBlank(state.reportYear)) items.push({ text: "基本資料／報告年度", jump: { kind: "year" } });
     (chapters || []).forEach(function (chapter) {
       (chapter.sections || []).forEach(function (section) {
         if (!sectionOn(state, section)) return;
@@ -893,7 +1054,7 @@
             if (!clusterShown(cluster, state)) return;
             (cluster.fields || []).forEach(function (field) {
               if (!isFieldVisible(field, state)) return;
-              collectField(items, section, part, cluster, field, state);
+              collectField(items, chapter, section, part, cluster, field, state);
             });
           });
         });
@@ -966,8 +1127,9 @@
   }
 
   function fileBase(state, chapters) {
-    var company = sanitize(state && state.companyName) || "永續報告書";
+    var company = sanitize(state && state.companyName) || "未填公司";
     var year = sanitize(state && state.reportYear) || "未填年度";
+    if (company.indexOf("永續報告書") !== -1) return company + "_" + year;
     return company + "_" + year + "_永續報告書";
   }
 
@@ -1005,6 +1167,7 @@
     normalizeState: normalizeState,
     buildDraft: buildDraft,
     buildMissing: buildMissing,
+    buildProgress: buildProgress,
     withBom: withBom,
     fileBase: fileBase,
     serializeBackup: serializeBackup,

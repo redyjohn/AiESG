@@ -1,0 +1,15 @@
+# 本機公司與客戶資料
+data/
+
+# 大型參考 PDF 與對照檔
+reference/
+
+# 暫存壓縮檔與其他暫存
+_writer2.zip
+*.zip
+*.tmp
+*.temp
+~$*
+Thumbs.db
+Desktop.ini
+.DS_Store
